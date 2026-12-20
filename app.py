@@ -1,4 +1,4 @@
-from flask import Flask, render_template, request, redirect, url_for
+from flask import Flask, render_template, request, redirect, url_for, jsonify
 from flask_pymongo import PyMongo
 from bson.objectid import ObjectId
 from dotenv import load_dotenv
@@ -14,7 +14,22 @@ app.secret_key = os.getenv("SECRET_KEY")
 
 # Use certifi CA bundle explicitly for cross-platform TLS reliability
 # (notably fixes common macOS certificate verification failures).
-mongo = PyMongo(app, tlsCAFile=certifi.where())
+# Only Atlas-style (mongodb+srv) URIs need TLS; this lets CI tests use a plain
+# local MongoDB container while production keeps using Atlas over TLS.
+_mongo_kwargs = {"serverSelectionTimeoutMS": 5000}
+if (app.config["MONGO_URI"] or "").startswith("mongodb+srv"):
+    _mongo_kwargs["tlsCAFile"] = certifi.where()
+mongo = PyMongo(app, **_mongo_kwargs)
+
+# Health check -> used by the pipeline's deploy-verification gate
+@app.route('/health')
+def health():
+    try:
+        mongo.cx.admin.command('ping')
+        return jsonify(status="healthy", database="connected"), 200
+    except Exception as exc:
+        return jsonify(status="unhealthy", database="unreachable",
+                       error=type(exc).__name__), 503
 
 # Home page -> list students
 @app.route('/')
@@ -61,5 +76,3 @@ def delete_student(student_id):
 
 if __name__ == '__main__':
     app.run(host="0.0.0.0", debug=True, port=5000)
-
-

@@ -61,3 +61,30 @@ def test_delete_student(client):
     response = client.get(f'/delete/{student_id}', follow_redirects=True)
     assert response.status_code == 200
     assert b"Temp User" not in response.data
+
+
+# ---------------------------------------------------------------- /health ----
+def test_health_ok(client):
+    """/health returns 200 when MongoDB answers the ping"""
+    response = client.get('/health')
+    assert response.status_code == 200
+    assert response.get_json()["status"] == "healthy"
+
+
+def test_health_fails_when_mongo_down(client, monkeypatch):
+    """/health returns 503 when MongoDB is unreachable (failure case)"""
+    class BrokenClient:
+        class admin:
+            @staticmethod
+            def command(*_a, **_k):
+                raise RuntimeError("mongo down")
+
+    monkeypatch.setattr(mongo, "cx", BrokenClient())
+    response = client.get('/health')
+    assert response.status_code == 503
+    assert response.get_json()["status"] == "unhealthy"
+
+
+def test_unknown_route_returns_404(client):
+    """Failure case: a route that does not exist"""
+    assert client.get('/does-not-exist').status_code == 404
